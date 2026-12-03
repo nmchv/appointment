@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import {
   LayoutDashboard,
-  LogIn,
+  LogOut,
   Users,
   Calendar,
   Settings,
@@ -11,15 +11,19 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { LinkButton } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Container } from "@/components/ui/container";
 import { Badge } from "@/components/ui/container";
-import { dbInsert, dbUpdate, dbDelete, dbUpsertSettings } from "@/lib/db";
-import { useData, useSetting } from "@/hooks/useData";
-import type { Database } from "@/lib/supabase";
-
-type Direction = Database["public"]["Tables"]["appointment_directions"]["Row"];
+import {
+  adminLogin,
+  adminLogout,
+  adminSession,
+  adminList,
+  adminCreate,
+  adminUpdate,
+  adminRemove,
+  adminUpsertSetting,
+} from "@/lib/api";
 
 const tabs = [
   { key: "dashboard", label: "Главная", icon: LayoutDashboard },
@@ -33,22 +37,55 @@ const tabs = [
   { key: "settings", label: "Настройки", icon: Settings },
 ];
 
+function cn(...classes: (string | boolean | null | undefined)[]) {
+  return classes.filter(Boolean).join(" ");
+}
+
 export function Admin() {
   const [authed, setAuthed] = useState<boolean | null>(null);
+  const [loginError, setLoginError] = useState("");
+  const [password, setPassword] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
   const [tab, setTab] = useState<string>("dashboard");
 
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get("admin_login") === "1") {
-      sessionStorage.setItem("nmchv_admin_session", "1");
-      window.history.replaceState({}, document.title, window.location.pathname);
-      setAuthed(true);
-    } else {
-      setAuthed(!!sessionStorage.getItem("nmchv_admin_session"));
-    }
+    let mounted = true;
+    adminSession()
+      .then(({ authed: a }: { authed: boolean }) => {
+        if (mounted) setAuthed(!!a);
+      })
+      .catch(() => {
+        if (mounted) setAuthed(false);
+      });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  if (authed === null) return null;
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoginError("");
+    setLoggingIn(true);
+    try {
+      await adminLogin(password);
+      setAuthed(true);
+      setPassword("");
+    } catch {
+      setLoginError("Неверный пароль. Попробуйте снова.");
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await adminLogout();
+    setAuthed(false);
+    setTab("dashboard");
+  };
+
+  if (authed === null) {
+    return null;
+  }
 
   if (!authed) {
     return (
@@ -56,24 +93,39 @@ export function Admin() {
         <Card className="w-full max-w-md p-8">
           <div className="flex items-center gap-2 mb-2">
             <ShieldAlert className="w-6 h-6 text-brand-blue" />
-            <h2 className="text-xl font-bold text-brand-text">Административная панель</h2>
+            <h2 className="text-xl font-bold text-brand-text">
+              Административная панель
+            </h2>
           </div>
           <p className="text-brand-textMuted mb-6">
-            Доступ ограничен. Вход выполняется через centralized авторизацию
-            личного кабинета nmchv.
+            Доступ ограничен одним паролем владельца сайта. Введите пароль для
+            входа.
           </p>
-          <LinkButton
-            href={`https://login.nmchv.ru/login?redirect_to=${encodeURIComponent(
-              window.location.origin + "/admin?admin_login=1"
-            )}`}
-            external
-            className="w-full"
-          >
-            <LogIn className="w-4 h-4 mr-2" /> Войти через login.nmchv.ru
-          </LinkButton>
+          {loginError && (
+            <div className="mb-4 p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+              {loginError}
+            </div>
+          )}
+          <form onSubmit={handleLogin} className="space-y-3">
+            <div>
+              <label className="block text-xs font-semibold text-brand-textMuted mb-1">
+                Пароль
+              </label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full rounded-lg border border-brand-border bg-brand-bg px-3 py-2 text-brand-text focus:outline-none focus:ring-1 focus:ring-brand-blue"
+                disabled={loggingIn}
+              />
+            </div>
+            <Button type="submit" disabled={loggingIn} className="w-full">
+              {loggingIn ? "Вход..." : "Войти"}
+            </Button>
+          </form>
           <p className="mt-6 text-xs text-brand-textDim">
-            Права доступа проверяются централизованно. Секретные ключи на
-            клиенте не хранятся.
+            Сессия хранится в защищённой HttpOnly куки. Пароль владельца
+            никогда не передаётся в браузер в открытом виде.
           </p>
         </Card>
       </div>
@@ -88,12 +140,20 @@ export function Admin() {
             <Link to="/" className="text-xl font-bold text-brand-text">
               Appointment · Админ
             </Link>
-            <Link
-              to="/"
-              className="text-sm text-brand-textMuted hover:text-brand-text underline underline-offset-4"
-            >
-              К публичному сайту
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link
+                to="/"
+                className="text-sm text-brand-textMuted hover:text-brand-text underline underline-offset-4"
+              >
+                К публичному сайту
+              </Link>
+              <button
+                onClick={handleLogout}
+                className="flex items-center gap-2 text-sm text-brand-blue hover:underline underline-offset-4"
+              >
+                <LogOut className="w-4 h-4" /> Выйти
+              </button>
+            </div>
           </div>
         </div>
       </nav>
@@ -140,26 +200,31 @@ export function Admin() {
   );
 }
 
-function cn(...classes: (string | boolean | null | undefined)[]) {
-  return classes.filter(Boolean).join(" ");
+/* ---------- Dashboard ---------- */
+async function countRows(table: string) {
+  const { data } = await adminList(table);
+  return (data || []).length;
 }
 
-/* ---------- Dashboard ---------- */
 function AdminDashboard() {
-  const { data: directions } = useData("appointment_directions");
-  const { data: reviews } = useData("appointment_reviews", {
-    filters: [["is_published", "eq", true]],
-  });
-  const { data: events } = useData("appointment_events", {
-    filters: [["is_published", "eq", true]],
-  });
-  const { data: schedule } = useData("appointment_schedule", {
-    filters: [["status", "eq", "free"]],
-  });
+  const [stats, setStats] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    Promise.all([
+      countRows("appointment_directions"),
+      countRows("appointment_reviews"),
+      countRows("appointment_events"),
+      countRows("appointment_schedule"),
+    ]).then(([directions, reviews, events, schedule]) => {
+      setStats({ directions, reviews, events, schedule });
+      setLoading(false);
+    });
+  }, []);
 
   const stat = (label: string, value: number, Icon: any) => (
     <Card className="p-5">
-        <div className="flex items-center gap-3">
+      <div className="flex items-center gap-3">
         <div className="w-10 h-10 rounded-lg bg-brand-surface flex items-center justify-center text-brand-blue">
           <Icon className="w-5 h-5" />
         </div>
@@ -171,21 +236,37 @@ function AdminDashboard() {
     </Card>
   );
 
+  if (loading) {
+    return (
+      <div className="space-y-6">
+        <h2 className="text-2xl font-bold text-brand-text">Обзор панели</h2>
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <Card key={i} className="p-5">
+              <div className="h-12 animate-pulse rounded-xl bg-brand-surface" />
+            </Card>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
       <h2 className="text-2xl font-bold text-brand-text">Обзор панели</h2>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {stat("Направления", (directions || []).length, LayoutDashboard)}
-        {stat("Опубликованных отзывов", (reviews || []).length, Users)}
-        {stat("Ближайших событий", (events || []).length, Calendar)}
-        {stat("Свободных окон", (schedule || []).length, Calendar)}
+        {stat("Направления", stats.directions || 0, LayoutDashboard)}
+        {stat("Отзывы", stats.reviews || 0, Users)}
+        {stat("События", stats.events || 0, Calendar)}
+        {stat("Окна расписания", stats.schedule || 0, Calendar)}
       </div>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card className="p-6">
           <h3 className="font-semibold text-brand-text mb-4">Статус разделов</h3>
           <p className="text-sm text-brand-textMuted">
             Публичная часть работает без авторизации. Админ-панель защищена
-            централизованным входом через login.nmchv.ru.
+            серверной сессией (HttpOnly куки). Запись времени не резервируется
+            автоматически — только администратор меняет статус слота.
           </p>
         </Card>
       </div>
@@ -195,36 +276,40 @@ function AdminDashboard() {
 
 /* ---------- Directions CRUD ---------- */
 function AdminDirections() {
-  const { data, loading, refetch } = useData("appointment_directions", {
-    order: { column: "order_index" },
-  });
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<any>({});
   const [editing, setEditing] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-  if (loading) return <div className="h-64 animate-pulse rounded-xl bg-brand-surface" />;
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_directions", {
+        order: "order_index:asc",
+      });
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    setError("");
     const payload: any = {
       title: form.title,
       description: form.description,
       short_description: form.short_description,
       audience: form.audience,
-      topics: form.topics
-        ? Array.isArray(form.topics)
-          ? form.topics
-          : form.topics.split(",").map((t: string) => t.trim()).filter(Boolean)
-        : [],
-      goals: form.goals
-        ? Array.isArray(form.goals)
-          ? form.goals
-          : form.goals.split(",").map((t: string) => t.trim()).filter(Boolean)
-        : [],
-      materials: form.materials
-        ? Array.isArray(form.materials)
-          ? form.materials
-          : form.materials.split(",").map((t: string) => t.trim()).filter(Boolean)
-        : [],
+      topics: splitList(form.topics),
+      goals: splitList(form.goals),
+      materials: splitList(form.materials),
       duration_minutes: Number(form.duration_minutes) || 60,
       price: Number(form.price) || 0,
       currency: form.currency || "RUB",
@@ -234,24 +319,48 @@ function AdminDirections() {
       order_index: Number(form.order_index) || 0,
       is_published: form.is_published !== false,
     };
-    if (editing) {
-      await dbUpdate("appointment_directions", editing, payload);
-    } else {
-      await dbInsert("appointment_directions", payload);
+    try {
+      if (editing) {
+        await adminUpdate("appointment_directions", editing, payload);
+      } else {
+        await adminCreate("appointment_directions", payload);
+      }
+      setForm({});
+      setEditing(null);
+      await load();
+    } catch (e: any) {
+      setError(e.message || "Ошибка сохранения");
     }
-    setForm({});
-    setEditing(null);
-    refetch();
+  }
+
+  function splitList(v: any) {
+    if (!v) return [];
+    if (Array.isArray(v)) return v;
+    return String(v)
+      .split(",")
+      .map((t: string) => t.trim())
+      .filter(Boolean);
+  }
+
+  if (loading) {
+    return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
   }
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <div className="flex justify-between items-end">
         <h2 className="text-2xl font-bold text-brand-text">Направления</h2>
         <Button onClick={() => setEditing("new")}>+ Добавить</Button>
       </div>
 
-      {editing === "new" || editing && (data || []).find((d: any) => d.id === editing) ? (
+      {((editing === "new" || editing) &&
+        (data || []).find((d: any) => d.id === editing)) ||
+      editing === "new" ? (
         <EditDirectionForm
           initial={editing ? (data || []).find((d: any) => d.id === editing) : undefined}
           onSave={save}
@@ -274,7 +383,9 @@ function AdminDirections() {
             {(data || []).map((d: any) => (
               <tr key={d.id} className="border-b border-brand-border hover:bg-brand-surfaceHover">
                 <td className="px-4 py-3 text-brand-text">{d.title}</td>
-                <td className="px-4 py-3 text-brand-textMuted">{d.price} {d.currency}</td>
+                <td className="px-4 py-3 text-brand-textMuted">
+                  {d.price} {d.currency}
+                </td>
                 <td className="px-4 py-3">
                   <Badge variant={d.is_published ? "success" : "default"}>
                     {d.is_published ? "Опубликовано" : "Скрыто"}
@@ -294,7 +405,7 @@ function AdminDirections() {
                     size="sm"
                     onClick={() => {
                       if (confirm("Удалить направление?")) {
-                        dbDelete("appointment_directions", d.id).then(refetch);
+                        adminRemove("appointment_directions", d.id).then(load);
                       }
                     }}
                   >
@@ -316,7 +427,7 @@ function EditDirectionForm({
   form,
   setForm,
 }: {
-  initial: Direction | undefined;
+  initial: any;
   onSave: (e: React.FormEvent) => void;
   form: any;
   setForm: React.Dispatch<React.SetStateAction<any>>;
@@ -392,16 +503,31 @@ function EditDirectionForm({
 
 /* ---------- Services ---------- */
 function AdminServices() {
-  const { data, loading, refetch } = useData("appointment_services", {
-    order: { column: "order_index" },
-  });
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<any>({});
   const [editing, setEditing] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-  if (loading) return <div className="h-64 animate-pulse rounded-xl bg-brand-surface" />;
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_services", {
+        order: "order_index:asc",
+      });
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    setError("");
     const payload = {
       title: form.title,
       description: form.description,
@@ -410,15 +536,26 @@ function AdminServices() {
       order_index: 0,
       is_published: true,
     };
-    if (editing) await dbUpdate("appointment_services", editing, payload);
-    else await dbInsert("appointment_services", payload);
-    setForm({});
-    setEditing(null);
-    refetch();
+    try {
+      if (editing) await adminUpdate("appointment_services", editing, payload);
+      else await adminCreate("appointment_services", payload);
+      setForm({});
+      setEditing(null);
+      await load();
+    } catch (e: any) {
+      setError(e.message || "Ошибка сохранения");
+    }
   }
+
+  if (loading) return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <h2 className="text-2xl font-bold text-brand-text">Образовательные сервисы</h2>
       <div className="overflow-x-auto border border-brand-border rounded-xl bg-brand-surface">
         <table className="w-full text-left border-collapse">
@@ -451,7 +588,7 @@ function AdminServices() {
                     size="sm"
                     onClick={() => {
                       if (confirm("Удалить сервис?")) {
-                        dbDelete("appointment_services", s.id).then(refetch);
+                        adminRemove("appointment_services", s.id).then(load);
                       }
                     }}
                   >
@@ -514,17 +651,44 @@ function AdminServices() {
 
 /* ---------- Schedule ---------- */
 function AdminSchedule() {
-  const { data, loading, refetch } = useData("appointment_schedule", {
-    order: { column: "date" },
-  });
-  if (loading) return <div className="h-64 animate-pulse rounded-xl bg-brand-surface" />;
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_schedule", {
+        order: "date:asc",
+      });
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  const statusLabel = (s: string) =>
+    s === "free" ? "Свободно" : s === "booked" ? "Занято" : "Недоступно";
+  const nextStatus = (s: string) =>
+    s === "free" ? "booked" : s === "booked" ? "unavailable" : "free";
+
+  if (loading) return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <h2 className="text-2xl font-bold text-brand-text">Управление расписанием</h2>
       <p className="text-brand-textMuted text-sm">
-        Временные окна:, свободные / занятые / недоступные. Редактирование
-        через вкладку расписания на публичном сайте дублируется здесь.
+        Изменение статуса окна здесь не резервирует запись автоматически —
+        только администратор меняет статус вручную.
       </p>
       <div className="overflow-x-auto border border-brand-border rounded-xl bg-brand-surface">
         <table className="w-full text-left border-collapse">
@@ -545,16 +709,10 @@ function AdminSchedule() {
                 </td>
                 <td className="px-4 py-3">
                   <Badge
-                    variant={
-                      s.status === "free"
-                        ? "success"
-                        : s.status === "booked"
-                        ? "danger"
-                        : "default"
-                    }
+                    variant={s.status === "free" ? "success" : s.status === "booked" ? "danger" : "default"}
                     className="text-xs"
                   >
-                    {s.status}
+                    {statusLabel(s.status)}
                   </Badge>
                 </td>
                 <td className="px-4 py-3 text-right">
@@ -562,25 +720,19 @@ function AdminSchedule() {
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      const next =
-                        s.status === "free"
-                          ? "booked"
-                          : s.status === "booked"
-                          ? "unavailable"
-                          : "free";
-                      dbUpdate("appointment_schedule", s.id, {
-                        status: next,
-                      }).then(refetch);
+                      adminUpdate("appointment_schedule", s.id, {
+                        status: nextStatus(s.status),
+                      }).then(load);
                     }}
                   >
-                    {s.status === "free" ? "Занято" : s.status === "booked" ? "Недоступно" : "Свободно"}
+                    {statusLabel(nextStatus(s.status))}
                   </Button>
                   <Button
                     variant="outline"
                     size="sm"
                     onClick={() => {
                       if (confirm("Удалить окно?")) {
-                        dbDelete("appointment_schedule", s.id).then(refetch);
+                        adminRemove("appointment_schedule", s.id).then(load);
                       }
                     }}
                   >
@@ -598,13 +750,35 @@ function AdminSchedule() {
 
 /* ---------- Reviews ---------- */
 function AdminReviews() {
-  const { data, loading, refetch } = useData("appointment_reviews", {
-    order: { column: "order_index" },
-  });
-  if (loading) return <div className="h-64 animate-pulse rounded-xl bg-brand-surface" />;
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_reviews", {
+        order: "order_index:asc",
+      });
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  if (loading) return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <h2 className="text-2xl font-bold text-brand-text">Отзывы</h2>
       <div className="overflow-x-auto border border-brand-border rounded-xl bg-brand-surface">
         <table className="w-full text-left border-collapse">
@@ -636,9 +810,9 @@ function AdminReviews() {
                     variant="outline"
                     size="sm"
                     onClick={() => {
-                      dbUpdate("appointment_reviews", r.id, {
+                      adminUpdate("appointment_reviews", r.id, {
                         is_published: !r.is_published,
-                      }).then(refetch);
+                      }).then(load);
                     }}
                   >
                     {r.is_published ? "Скрыть" : "Опубликовать"}
@@ -648,7 +822,7 @@ function AdminReviews() {
                     size="sm"
                     onClick={() => {
                       if (confirm("Удалить отзыв?")) {
-                        dbDelete("appointment_reviews", r.id).then(refetch);
+                        adminRemove("appointment_reviews", r.id).then(load);
                       }
                     }}
                   >
@@ -666,16 +840,31 @@ function AdminReviews() {
 
 /* ---------- FAQ ---------- */
 function AdminFaq() {
-  const { data, loading, refetch } = useData("appointment_faq", {
-    order: { column: "order_index" },
-  });
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [form, setForm] = useState<any>({});
   const [editing, setEditing] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-  if (loading) return <div className="h-64 animate-pulse rounded-xl bg-brand-surface" />;
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_faq", {
+        order: "order_index:asc",
+      });
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    setError("");
     const payload = {
       category: form.category,
       question: form.question,
@@ -683,15 +872,26 @@ function AdminFaq() {
       order_index: 0,
       is_published: true,
     };
-    if (editing) await dbUpdate("appointment_faq", editing, payload);
-    else await dbInsert("appointment_faq", payload);
-    setForm({});
-    setEditing(null);
-    refetch();
+    try {
+      if (editing) await adminUpdate("appointment_faq", editing, payload);
+      else await adminCreate("appointment_faq", payload);
+      setForm({});
+      setEditing(null);
+      await load();
+    } catch (e: any) {
+      setError(e.message || "Ошибка сохранения");
+    }
   }
+
+  if (loading) return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <h2 className="text-2xl font-bold text-brand-text">FAQ</h2>
       <div className="overflow-x-auto border border-brand-border rounded-xl bg-brand-surface">
         <table className="w-full text-left border-collapse">
@@ -724,7 +924,7 @@ function AdminFaq() {
                     size="sm"
                     onClick={() => {
                       if (confirm("Удалить вопрос?")) {
-                        dbDelete("appointment_faq", q.id).then(refetch);
+                        adminRemove("appointment_faq", q.id).then(load);
                       }
                     }}
                   >
@@ -776,13 +976,35 @@ function AdminFaq() {
 
 /* ---------- Events ---------- */
 function AdminEvents() {
-  const { data, loading, refetch } = useData("appointment_events", {
-    order: { column: "event_date" },
-  });
-  if (loading) return <div className="h-64 animate-pulse rounded-xl bg-brand-surface" />;
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_events", {
+        order: "event_date:asc",
+      });
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  if (loading) return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <h2 className="text-2xl font-bold text-brand-text">Мероприятия (олимпиады)</h2>
       <div className="overflow-x-auto border border-brand-border rounded-xl bg-brand-surface">
         <table className="w-full text-left border-collapse">
@@ -809,7 +1031,7 @@ function AdminEvents() {
                     size="sm"
                     onClick={() => {
                       if (confirm("Удалить событие?")) {
-                        dbDelete("appointment_events", e.id).then(refetch);
+                        adminRemove("appointment_events", e.id).then(load);
                       }
                     }}
                   >
@@ -827,20 +1049,48 @@ function AdminEvents() {
 
 /* ---------- Terms ---------- */
 function AdminTerms() {
-  const { value: term } = useSetting("term_of_the_day");
-  const [value, setValue] = useState<string>((term as any)?.term || "");
-  const [def, setDef] = useState<string>((term as any)?.definition || "");
+  const [value, setValue] = useState("");
+  const [def, setDef] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  async function load() {
+    try {
+      const { data } = await adminList("appointment_terms_cache", { limit: "1" });
+      const row = (data || [])[0];
+      if (row) {
+        setValue(row.term || "");
+        setDef(row.definition || "");
+      }
+    } catch {
+      // terms may be empty initially
+    }
+  }
+  useEffect(() => { load(); }, []);
 
   async function save() {
-    await dbUpsertSettings("term_of_the_day", {
-      term: value,
-      definition: def,
-      updated_at: new Date().toISOString(),
-    });
+    setError("");
+    setSaving(true);
+    try {
+      await adminUpsertSetting("term_of_the_day", {
+        term: value,
+        definition: def,
+        updated_at: new Date().toISOString(),
+      });
+    } catch (e: any) {
+      setError(e.message || "Ошибка сохранения");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <div className="space-y-6">
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
+        </div>
+      )}
       <h2 className="text-2xl font-bold text-brand-text">Географические термины</h2>
       <p className="text-brand-textMuted text-sm">
         Резервное значение термина дня, если wiki.nmchv.ru недоступен.
@@ -864,7 +1114,9 @@ function AdminTerms() {
             />
           </div>
           <div className="md:col-span-2 flex gap-3 pt-4">
-            <Button onClick={save}>Сохранить термин</Button>
+            <Button onClick={save} disabled={saving}>
+              {saving ? "Сохранение..." : "Сохранить термин"}
+            </Button>
           </div>
         </div>
       </Card>
@@ -874,44 +1126,123 @@ function AdminTerms() {
 
 /* ---------- Settings ---------- */
 function AdminSettings() {
-  const { value: contacts } = useSetting("contacts");
-  const [email, setEmail] = useState<string>((contacts as any)?.email || "");
-  const [telegram, setTelegram] = useState<string>((contacts as any)?.telegram || "");
+  const [data, setData] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [editValue, setEditValue] = useState("");
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const { data: rows } = await adminList("appointment_settings");
+      setData(rows || []);
+      setError("");
+    } catch (e: any) {
+      setError(e.message || "Ошибка загрузки");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
 
   async function save() {
-    await dbUpsertSettings("contacts", { email, telegram });
+    setError("");
+    setSaving(true);
+    try {
+      await adminUpsertSetting(editingKey!, JSON.parse(editValue || "{}"));
+      setEditingKey(null);
+      await load();
+    } catch (e: any) {
+      setError(e.message || "Ошибка сохранения");
+    } finally {
+      setSaving(false);
+    }
   }
+
+  if (loading) return <div className="h-96 animate-pulse rounded-2xl bg-brand-surface" />;
 
   return (
     <div className="space-y-6">
-      <h2 className="text-2xl font-bold text-brand-text">Контакты и ссылки</h2>
-      <Card className="p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-semibold text-brand-textMuted mb-1">Электронная почта</label>
-            <input
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full rounded-lg border border-brand-border bg-brand-bg px-3 py-2 text-brand-text focus:outline-none focus:ring-1 focus:ring-brand-blue"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-brand-textMuted mb-1">Telegram</label>
-            <input
-              value={telegram}
-              onChange={(e) => setTelegram(e.target.value)}
-              className="w-full rounded-lg border border-brand-border bg-brand-bg px-3 py-2 text-brand-text focus:outline-none focus:ring-1 focus:ring-brand-blue"
-            />
-          </div>
-          <div className="md:col-span-2 flex gap-3 pt-4">
-            <Button onClick={save}>Сохранить контакты</Button>
-          </div>
+      {error && (
+        <div className="p-3 rounded-lg border border-red/50 bg-red/10 text-red-400 text-sm">
+          {error}
         </div>
-        <p className="mt-4 text-xs text-brand-textDim">
-          Все остальные настройки (SEO, соцсети, расписание) редактируются через
-          таблицу appointment_settings в Supabase.
-        </p>
-      </Card>
+      )}
+      <h2 className="text-2xl font-bold text-brand-text">Контакты и ссылки (settings)</h2>
+      <p className="text-brand-textMuted text-sm">
+        Все общие настройки сайта хранятся в таблице appointment_settings.
+      </p>
+      <div className="overflow-x-auto border border-brand-border rounded-xl bg-brand-surface">
+        <table className="w-full text-left border-collapse">
+          <thead>
+            <tr className="border-b border-brand-border">
+              <th className="px-4 py-3 text-xs font-semibold text-brand-textMuted uppercase">Ключ</th>
+              <th className="px-4 py-3 text-xs font-semibold text-brand-textMuted uppercase">Значение (JSON)</th>
+              <th className="px-4 py-3 text-right text-xs font-semibold text-brand-textMuted uppercase">Действия</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data || []).map((s: any) => (
+              <tr key={s.id} className="border-b border-brand-border">
+                <td className="px-4 py-3 text-brand-text">{s.key}</td>
+                <td className="px-4 py-3 text-brand-textMuted text-xs font-mono">
+                  {typeof s.value === "string" ? s.value : JSON.stringify(s.value)}
+                </td>
+                <td className="px-4 py-3 text-right">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setEditingKey(s.key);
+                      setEditValue(typeof s.value === "string" ? s.value : JSON.stringify(s.value, null, 2));
+                    }}
+                    className="mr-2"
+                  >
+                    Редактировать
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      if (confirm("Удалить настройку?")) {
+                        adminRemove("appointment_settings", s.id).then(load);
+                      }
+                    }}
+                  >
+                    Удалить
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {editingKey && (
+        <Card className="p-6 mt-6">
+          <h3 className="font-semibold text-brand-text mb-4">
+            Редактировать: {editingKey}
+          </h3>
+          <div className="mb-4">
+            <label className="block text-xs font-semibold text-brand-textMuted mb-1">Значение (JSON)</label>
+            <textarea
+              value={editValue}
+              onChange={(e) => setEditValue(e.target.value)}
+              className="w-full rounded-lg border border-brand-border bg-brand-bg px-3 py-2 text-brand-text font-mono text-sm focus:outline-none focus:ring-1 focus:ring-brand-blue"
+              rows={6}
+            />
+          </div>
+          <div className="flex gap-3">
+            <Button onClick={save} disabled={saving}>
+              {saving ? "Сохранение..." : "Сохранить"}
+            </Button>
+            <Button variant="outline" type="button" onClick={() => setEditingKey(null)}>
+              Отмена
+            </Button>
+          </div>
+        </Card>
+      )}
     </div>
   );
 }
